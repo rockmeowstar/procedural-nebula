@@ -43,8 +43,38 @@ def weighted_sample(weights, count, rng, xp):
     return np.concatenate(chosen) if chosen else np.empty(0, dtype=np.int64)
 
 
+def skybox_star_weights(x, y, region, morphology, xp):
+    """Inverse of the skybox chart, so sparsity follows the same disk on every chart."""
+    axes = ((0, 0, 1), (0, 0.94280904, -0.33333333),
+            (-0.81649658, -0.47140452, -0.33333333),
+            (0.81649658, -0.47140452, -0.33333333))
+    north = np.array((-0.259, 0.966, 0.0))
+    axis = np.array(axes[region])
+    right = np.cross(north, axis)
+    right /= np.linalg.norm(right)
+    up = np.cross(axis, right)
+    r2 = x*x + y*y
+    direction = [(a * (1 - r2) + 2 * (u*x - v*y)) / (1 + r2)
+                 for a, u, v in zip(axis, right, up, strict=True)]
+    dx, dy, dz = direction
+    latitude = sum(float(n) * d for n, d in zip(north, direction, strict=True))
+    center = 0.268*dx + 0.072*dy + 0.961*dz
+    if morphology == "elliptical":
+        concentration = xp.exp(-2.3 * (1 - center) - 1.5 * latitude**2)
+    elif morphology == "irregular":
+        concentration = (0.55*xp.exp(5 * (0.22*dx + 0.36*dy + 0.906*dz - 1))
+                         + 0.42*xp.exp(8 * (-0.819*dx - 0.28*dy + 0.50*dz - 1))
+                         + 0.60*xp.exp(6 * (0.718*dx - 0.54*dy - 0.44*dz - 1)))
+    elif morphology == "lenticular":
+        concentration = 0.56*xp.exp(-0.5 * (latitude / 0.14)**2) + 0.44*xp.exp(4.2 * (center - 1))
+    else:
+        concentration = xp.exp(-0.5 * (latitude / 0.17)**2)
+    patch = 0.5 + 0.25 * xp.sin(9*dx + 7*dy - 5*dz) + 0.25 * xp.sin(6*dx - 11*dy + 8*dz)
+    return 1 + 0.23 * concentration - 0.46 * (1 - concentration) * patch**2
+
+
 def sample_visible_stars(along, orbit, rng, *, xp=np, projection=None, evaluate=None,
-                         star_count=REFERENCE_STAR_COUNT):
+                         star_count=REFERENCE_STAR_COUNT, skybox_region=None, morphology="spiral"):
     height, width = orbit.shape
     # Sample screen positions uniformly and distances with the radial volume factor.
     x = rng.uniform(0, width, 900_000)
@@ -75,6 +105,12 @@ def sample_visible_stars(along, orbit, rng, *, xp=np, projection=None, evaluate=
         apparent_g = absolute_g + 5 * xp.log10(100 * distance) + extinction
     eligible = xp.flatnonzero(apparent_g < 22.8)
     eligible_weights = weights[eligible]
+    if skybox_region is not None:
+        u = xp.asarray(2 * x / width - 1, dtype=weights.dtype)
+        v = xp.asarray(2 * y / height - 1, dtype=weights.dtype)
+        if morphology in ("elliptical", "irregular"):
+            eligible_weights = eligible_weights**0.57
+        eligible_weights *= skybox_star_weights(u[eligible], v[eligible], skybox_region, morphology, xp)
     count = min(star_count, eligible.size)
     if cuda_sampling:
         chosen = eligible[weighted_sample(eligible_weights, count, rng, xp)].get()
@@ -117,7 +153,8 @@ def optical_radius(dx, dy, angle, stretch, asymmetry):
     return radius_sq * (1 + asymmetry * skew)
 
 
-def star_field(stars, dust_column, cloud_light, rng, *, compute=None, scene_scale=1.0, pixel_variance=0.0):
+def star_field(stars, dust_column, cloud_light, rng, *, compute=None, scene_scale=1.0, pixel_variance=0.0,
+               max_radius=None):
     x, y, apparent_g, distance = stars
     height, width = dust_column.shape
     # Gaussian approximation to the HST WFC3/UVIS point response. Pixel scale and
@@ -134,6 +171,8 @@ def star_field(stars, dust_column, cloud_light, rng, *, compute=None, scene_scal
         local_dust, local_light = local_dust.get(), local_light.get()
     extinction = local_dust * behind_cloud
     flux = 10**(-0.4 * (apparent_g - 18.85)) * np.exp(-extinction)
+    if max_radius is not None:
+        flux = np.minimum(flux, 24.0)
     neutral = np.array((224, 229, 238))
     luminance_weights = np.array((0.2126, 0.7152, 0.0722))
     luminance = local_light @ luminance_weights
@@ -144,6 +183,8 @@ def star_field(stars, dust_column, cloud_light, rng, *, compute=None, scene_scal
     stretches = 1 + rng.uniform(0.035, 0.13, x.size) * (1 - 0.35 * behind_cloud)
     asymmetries = rng.uniform(0.045, 0.15, x.size) * (1 - 0.35 * behind_cloud)
     margins = np.ceil(np.where(flux > 18, 16, 6) * scene_scale)
+    if max_radius is not None:
+        margins = np.minimum(margins, np.ceil(max_radius + 0.5))
     if compute is not None:
         patches = np.zeros((x.size, 19))
         patches[:, 0], patches[:, 1] = x, y
@@ -153,6 +194,8 @@ def star_field(stars, dust_column, cloud_light, rng, *, compute=None, scene_scal
         patches[:, 6], patches[:, 7], patches[:, 8] = stretches, asymmetries, flux
         patches[:, 9:12] = edge_colors
         patches[:, 12] = filter_variance
+        if max_radius is not None:
+            patches[:, 13] = max_radius
         patches[:, 17], patches[:, 18] = np.rint(x), np.rint(y)
         return compute.splat((height, width), patches, 2)
     signal = np.zeros((height, width))
@@ -169,6 +212,10 @@ def star_field(stars, dust_column, cloud_light, rng, *, compute=None, scene_scal
         psf += 0.042 * np.exp(-radius_sq / (2 * inner_variance)) / (2 * np.pi * inner_variance)
         psf += 0.007 * np.exp(-radius_sq / (2 * outer_variance)) / (2 * np.pi * outer_variance)
         received = photons * psf
+        if max_radius is not None:
+            distance_px = np.hypot(dx - sx, dy - sy)
+            taper = np.clip((distance_px - 0.70 * max_radius) / (0.30 * max_radius), 0, 1)
+            received *= 1 - taper*taper*(3 - 2*taper)
         signal[top:bottom, left:right] += received
         # Taper the local color into the wings and leave the apparent core neutral.
         wing = -np.expm1(-0.31 * radius_sq**2)

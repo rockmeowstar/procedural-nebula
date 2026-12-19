@@ -500,7 +500,8 @@ def color_accents(light, orbit, rng, *, compute=None, scene_scale=1.0):
 
 
 def nebula_emission(rgb, bands, sky_x, sky_y, orbit, dust, gradients, rng, star_density, version=1, fine=False,
-                    compute=None, scene_scale=1.0, resolution_scale=None, frame_extent=(1.0, 1.0)):
+                    compute=None, scene_scale=1.0, resolution_scale=None, frame_extent=(1.0, 1.0),
+                    detail_scale=1.0):
     """Project overlapping clouds, foreground dust and cavities along the line of sight."""
     fractal_field = fractal if compute is None else compute.fractal
     turbulence_field = nebula_turbulence if compute is None else compute.turbulence
@@ -529,7 +530,7 @@ def nebula_emission(rgb, bands, sky_x, sky_y, orbit, dust, gradients, rng, star_
         from wallpaper_compute import ScaleNeighbors
 
         pixel_scale = orbit.shape[1] / WALLPAPER_SIZE[0] if resolution_scale is None else resolution_scale
-        occupied = ScaleNeighbors(pixel_scale * scene_scale,
+        occupied = ScaleNeighbors(pixel_scale * scene_scale * detail_scale,
                                   cache=(fused and layers.fast) or compute.name == "webgpu")
     detail_rng = np.random.Generator(rng.bit_generator.jumped())
     relief_rng = np.random.Generator(rng.bit_generator.jumped(2))
@@ -574,13 +575,13 @@ def nebula_emission(rgb, bands, sky_x, sky_y, orbit, dust, gradients, rng, star_
             lit = definition * smoothstep(0.25, 0.81, broad_light, xp)
         outer_scale = 1.35 * np.sqrt(span_x * span_y * width_x * width_y)
         turbulent = turbulence_field(sky_x + 3.1 * depth, sky_y - 2.7 * depth,
-                                     gradients, outer_scale, damping, 1.88 + 0.04 * depth)
+                                     gradients, outer_scale * detail_scale, damping, 1.88 + 0.04 * depth)
         dust_bands = (core_weight, rim_zone) if version == 2 and compositor is not None and compositor.fast else None
         hue_gradient = (xp.gradient(core_weight - 0.58 * rim_zone * (1 - core_weight))
                         if version == 2 and dust_bands is None else None)
         details = irregularity_field(envelope, compression, star_density, outer_scale, occupied, detail_rng,
                                      hue_gradient=hue_gradient, fine=fine, compute=rasterizer, bands=dust_bands,
-                                     scene_scale=scene_scale)
+                                     scene_scale=scene_scale * detail_scale)
         if fused:
             opacity, dust_depth, visible = layers.layer_density(
                 diffuse_gas, definition, turbulent, details, envelope, cavity, dust, slab,
@@ -597,7 +598,7 @@ def nebula_emission(rgb, bands, sky_x, sky_y, orbit, dust, gradients, rng, star_
             if not fused:
                 visible = opacity[..., 0] * broad_light * transmission.mean(axis=2) * xp.exp(-dust_depth)
             relief = attached_relief(core_weight, rim_zone, visible, lit, compression, outer_scale,
-                                     occupied, relief_rng, compute=rasterizer, scene_scale=scene_scale)
+                                     occupied, relief_rng, compute=rasterizer, scene_scale=scene_scale * detail_scale)
         else:
             relief = corridor_relief(core_weight, rim_zone, lit, compression, outer_scale, occupied, relief_rng)
         indices = detail_rng.permutation(3)
@@ -650,11 +651,12 @@ def add_starlight(fixed, twinkle, region, light, rng):
 
 def texture(sha, colors=None, *, size=(WIDTH, HEIGHT), animated=True, wallpaper_version=2, fine=False, compute=None,
             uniform_palette=False, target_hue=None, scene_scale=1.0, star_count=REFERENCE_STAR_COUNT,
-            adapt_resolution=False):
+            adapt_resolution=False, star_diameter=1.0, detail_scale=1.0, skybox_region=None,
+            morphology="spiral"):
     fractal_field = fractal if compute is None else compute.fractal
     device = compute if compute is not None and compute.name == "cuda" else None
     xp = np if device is None else device.cp
-    dtype = np.float64 if device is None else device.dtype
+    dtype = (np.float32 if skybox_region is not None else np.float64) if device is None else device.dtype
     fast = device is not None and device.fast
     key = hashlib.sha256(bytes.fromhex(sha)).digest()
     rng = np.random.default_rng(int.from_bytes(key, "big"))
@@ -729,17 +731,21 @@ def texture(sha, colors=None, *, size=(WIDTH, HEIGHT), animated=True, wallpaper_
                           - 0.08 * obscuration, 0, 1)
         stops = (0, 0.12, 0.26, 0.42, 0.62) if colors or not animated else (0, 0.15, 0.39, 0.67, 1)
         rgb = xp.stack([xp.interp(density, xp.asarray(stops), xp.asarray(channel)) for channel in palette.T], axis=-1)
+        if skybox_region is not None:
+            rgb = rgb.astype(dtype, copy=False)
         gloss = xp.exp(-((0.52 * sx + sy + 0.12) / 0.15)**2)
     if not animated:
         scene_rng = np.random.default_rng(int.from_bytes(key[:8], "big"))
         stars = sample_visible_stars(u, orbit, rng, xp=xp, projection=star_projection,
-                                    evaluate=device.star_candidates if fast else None, star_count=star_count)
+                                    evaluate=device.star_candidates if fast else None, star_count=star_count,
+                                    skybox_region=skybox_region, morphology=morphology)
         grain = device.grain_worker.submit(rng.normal, 0, 0.42, (height, width, 1)) if fast else None
         density_map = star_density_map(stars, orbit.shape, compute=device, scene_scale=optical_scale)
         cloud_x, cloud_y, cloud_orbit, cloud_dust = (field.astype(dtype, copy=False) for field in (sx, sy, orbit, dust))
         rgb, dust_column, cloud_light = nebula_emission(rgb, bands, cloud_x, cloud_y, cloud_orbit, cloud_dust,
                                                         gradients, scene_rng, density_map, wallpaper_version,
-                                                        fine, compute, scene_scale, camera_pixel_scale, frame_extent)
+                                                        fine, compute, scene_scale, camera_pixel_scale, frame_extent,
+                                                        detail_scale=detail_scale)
     # The cloud's light moves with the fog, while the print reflection stays fixed.
     rgb += (11 * core)[..., None] * xp.asarray((0.91, 0.94, 1), dtype=dtype)
     if not animated and uniform_palette:
@@ -766,7 +772,8 @@ def texture(sha, colors=None, *, size=(WIDTH, HEIGHT), animated=True, wallpaper_
         # Approximate the extra area covered by an output pixel below the reference resolution.
         pixel_variance = max(0.0, 1.0 - resolution_scale**2) / 12 if resolution_scale is not None else 0.0
         fixed = 0.81 * fixed + star_field(stars, dust_column, cloud_light, optics_rng, compute=rasterizer,
-                                         scene_scale=optical_scale, pixel_variance=pixel_variance)
+                                         scene_scale=optical_scale * star_diameter, pixel_variance=pixel_variance,
+                                         max_radius=max(1.0, 2.1 * width / 4096) if skybox_region is not None else None)
         fixed += xp.asarray(grain.result() if grain is not None else rng.normal(0, 0.42, (height, width, 1)),
                             dtype=dtype)
         return fog, fixed, None
@@ -977,11 +984,22 @@ def wallpaper_variation(seed):
     return rng.uniform(0.8, 1.2), round(REFERENCE_STAR_COUNT * rng.uniform(0.7, 1.0))
 
 
-def wallpaper_image(seed, version, fine, compute, uniform_palette=False, target_hue=None, *, size=WALLPAPER_SIZE):
+def wallpaper_layers(seed, version, fine, compute, uniform_palette=False, target_hue=None, *, size=WALLPAPER_SIZE,
+                     star_diameter=1.0, star_density=1.0, detail_scale=1.0, skybox_region=None,
+                     morphology="spiral"):
     scene_scale, star_count = wallpaper_variation(seed) if version == 5 else (1.0, REFERENCE_STAR_COUNT)
     fog, stars, _ = texture(seed, size=size, animated=False, wallpaper_version=min(version, 2),
                             fine=fine, compute=compute, uniform_palette=uniform_palette, target_hue=target_hue,
-                            scene_scale=scene_scale, star_count=star_count, adapt_resolution=version == 5)
+                            scene_scale=scene_scale, star_count=round(star_count * star_density),
+                            adapt_resolution=version == 5, star_diameter=star_diameter, detail_scale=detail_scale,
+                            skybox_region=skybox_region, morphology=morphology)
+    return fog, stars
+
+
+def wallpaper_image(seed, version, fine, compute, uniform_palette=False, target_hue=None, *, size=WALLPAPER_SIZE,
+                    star_diameter=1.0, star_density=1.0):
+    fog, stars = wallpaper_layers(seed, version, fine, compute, uniform_palette, target_hue,
+                                  size=size, star_diameter=star_diameter, star_density=star_density)
     if compute is not None and compute.name == "cuda":
         pixels = compute.cp.clip(fog + stars, 0, 255).astype(np.uint8).get()
     else:

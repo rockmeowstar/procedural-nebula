@@ -13,15 +13,23 @@ from threading import BoundedSemaphore, Lock
 from urllib.parse import parse_qs, urlsplit
 
 from generate import DEFAULT_WALLPAPER_VERSION, wallpaper_backend, wallpaper_image
+from skybox_profile import skybox_source
 
 
 MAX_SIDE = 8192
 MAX_PIXELS = 3840 * 2160
 PREVIEW_SIZE = (1920, 1080)
+SKYBOX_SOURCE_SIZE = (4096, 4096)
 IMAGE_TYPES = {"png": "image/png", "jpeg": "image/jpeg"}
+SKYBOX_ROOT = Path(__file__).resolve().parent.parent
+SKYBOX_ASSETS = {
+    "/skybox.html": "text/html; charset=utf-8",
+    "/skybox.js": "text/javascript; charset=utf-8",
+    "/skybox-shader.js": "text/javascript; charset=utf-8",
+}
 
 
-def render_parameters(query):
+def render_parameters(query, max_pixels=MAX_PIXELS):
     params = parse_qs(query, keep_blank_values=True, max_num_fields=4)
     if params.keys() - {"width", "height", "seed", "format"} or any(len(values) != 1 for values in params.values()):
         raise ValueError("Expected width, height, optional seed and format, each at most once")
@@ -33,8 +41,8 @@ def render_parameters(query):
     if not all(re.fullmatch(r"[0-9]{1,4}", value) for value in (raw_width, raw_height)):
         raise ValueError("width and height must be integers in pixels")
     size = int(raw_width), int(raw_height)
-    if not all(2 <= side <= MAX_SIDE for side in size) or size[0] * size[1] > MAX_PIXELS:
-        raise ValueError(f"Each side must be 2–{MAX_SIDE} pixels, with at most {MAX_PIXELS} pixels total")
+    if not all(2 <= side <= MAX_SIDE for side in size) or size[0] * size[1] > max_pixels:
+        raise ValueError(f"Each side must be 2–{MAX_SIDE} pixels, with at most {max_pixels} pixels total")
     seed = params.get("seed", [None])[0]
     if seed is None:
         return size, None, image_format
@@ -43,10 +51,13 @@ def render_parameters(query):
     return size, seed.lower(), image_format
 
 
-def render_image(compute, size, image_format, seed=None):
+def render_image(compute, size, image_format, seed=None, *, skybox_region=None, morphology="spiral"):
     seed = token_hex(20) if seed is None else seed
-    image = wallpaper_image(seed, DEFAULT_WALLPAPER_VERSION, False, compute,
-                            uniform_palette=True, size=size)
+    if skybox_region is not None:
+        image = skybox_source(seed, skybox_region, morphology, size, compute)
+    else:
+        image = wallpaper_image(seed, DEFAULT_WALLPAPER_VERSION, False, compute,
+                                uniform_palette=True, size=size)
     buffer = BytesIO()
     if image_format == "jpeg":
         image.convert("RGB").save(buffer, format="JPEG", quality=95, subsampling=0)
@@ -97,11 +108,24 @@ class NebulaHandler(BaseHTTPRequestHandler):
         if target.path == "/":
             self.send_payload(200, "text/html; charset=utf-8", self.server.page)
             return
-        if target.path != "/api/nebula":
+        if target.path in SKYBOX_ASSETS:
+            payload = (SKYBOX_ROOT / target.path[1:]).read_bytes()
+            if target.path == "/skybox.html":
+                payload = payload.replace(b'<meta charset="utf-8">',
+                                          b'<meta charset="utf-8"><meta name="skybox-backend" content="cuda">', 1)
+            self.send_payload(200, SKYBOX_ASSETS[target.path], payload)
+            return
+        region = re.fullmatch(r"/api/skybox-source/(?:(spiral|lenticular|elliptical|irregular)/)?([0-3])",
+                              target.path)
+        skybox = region is not None
+        if not skybox and target.path != "/api/nebula":
             self.send_json(404, {"error": "Use GET /api/nebula?width=2560&height=1440"})
             return
         try:
-            size, seed, image_format = render_parameters(target.query)
+            limit = SKYBOX_SOURCE_SIZE[0] * SKYBOX_SOURCE_SIZE[1] if skybox else MAX_PIXELS
+            size, seed, image_format = render_parameters(target.query, limit)
+            if skybox and (size != SKYBOX_SOURCE_SIZE or image_format != "png" or seed is None):
+                raise ValueError("Expected a seeded 4096 × 4096 PNG for the skybox")
         except ValueError as error:
             self.send_json(400, {"error": str(error)})
             return
@@ -110,7 +134,10 @@ class NebulaHandler(BaseHTTPRequestHandler):
             self.send_json(503, {"error": "Renderer is busy; retry shortly"})
             return
         try:
-            payload, seed = self.image_future(size, seed, image_format).result()
+            frame = (self.server.worker.submit(render_image, self.server.compute, size, image_format,
+                                              seed, skybox_region=int(region[2]), morphology=region[1] or "spiral")
+                     if skybox else self.image_future(size, seed, image_format))
+            payload, seed = frame.result()
         except Exception as error:
             self.log_error("Rendering failed: %s", error)
             self.send_json(500, {"error": "CUDA rendering failed"})

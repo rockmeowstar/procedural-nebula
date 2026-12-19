@@ -11,9 +11,13 @@
             margin: 0; width: max-content; max-width: 85vw; color: #d5d8e7;
             font: 15px system-ui; text-align: center; }
   #status[hidden] { display: none; }
+  #skybox { position: fixed; z-index: 1; top: 14px; right: 14px; padding: 8px 12px;
+            border: 1px solid #ffffff35; border-radius: 8px; color: #eef4ff;
+            background: #0a101dcc; font: 14px system-ui; text-decoration: none; }
 </style>
+<a id="skybox" href="./skybox.html">Скайбокс 360°</a>
 <canvas aria-label="Процедурное звёздное небо"></canvas>
 <p id="status" role="status">Загружается генератор туманности…</p>
 <noscript><style>#status { display: none; }</style>Для генерации неба нужен JavaScript.</noscript>
-<script type="module" src="./wallpaper-page.js?v=5.1.0"></script>
+<script type="module" src="./wallpaper-page.js?v=5.2.0"></script>
 </html>

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Генератор скайбоксов</title>
+<style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #080b13; color: #f2f4fc; font: 14px system-ui, sans-serif; }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    aside { position: fixed; left: 18px; top: 18px; max-width: calc(100vw - 36px); padding: 14px;
+        border: 1px solid #ffffff26; border-radius: 12px; background: #0a101de8; }
+    h1 { font-size: 16px; margin: 0 0 10px; }
+    p { margin: 8px 0 0; color: #b7c4dc; }
+    button, select { font: inherit; color: inherit; border: 1px solid #ffffff40; border-radius: 7px;
+        background: #202c43; padding: 7px 11px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+</style>
+<canvas id="sky" aria-label="Панорама туманности"></canvas>
+<aside>
+    <h1>Скайбокс туманности</h1>
+    <select id="galaxy" aria-label="Тип галактики" disabled>
+        <option value="spiral">Спиральная</option>
+        <option value="lenticular">Линзовидная</option>
+        <option value="elliptical">Эллиптическая</option>
+        <option value="irregular">Неправильная</option>
+    </select>
+    <button id="random" disabled>Новый seed</button>
+    <button id="export" disabled>Скачать 6 PNG · 4096²</button>
+    <p>Перетаскивание — обзор, колесо — масштаб</p>
+    <p id="status" role="status">Подключение к GPU…</p>
+</aside>
+<script type="module" src="./skybox.js"></script>
+</html>

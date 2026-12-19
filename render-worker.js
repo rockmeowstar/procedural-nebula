@@ -1,9 +1,9 @@
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v0.29.4/full/pyodide.mjs";
 import { createNoiseDevice, projectStars } from "./webgpu-noise.js?v=5.1.0";
-import { createRaster } from "./webgpu-raster.js?v=5.1.0";
+import { createRaster } from "./webgpu-raster.js?v=5.2.0";
 import { createLayers } from "./webgpu-layers.js";
 
-const engineFiles = ["generate.py", "milky_way.py", "wallpaper_compute.py"];
+const engineFiles = ["generate.py", "milky_way.py", "wallpaper_compute.py", "skybox_profile.py"];
 
 async function loadEngine(forceCPU) {
   const sources = Promise.all(engineFiles.map(async filename => {
@@ -37,6 +37,7 @@ async function loadEngine(forceCPU) {
   pyodide.runPython(`
 import numpy as np
 from generate import DEFAULT_WALLPAPER_VERSION, wallpaper_image
+from skybox_profile import skybox_source
 from pyodide.ffi import run_sync
 from wallpaper_compute import star_tile_graph
 
@@ -124,17 +125,20 @@ class WebGPU:
         transmission[...] = frame[3:6].reshape(transmission.shape)
         dust_column[...] = frame[6]
 
-def render_frame(seed, width, height, use_gpu):
+def render_frame(seed, width, height, use_gpu, region=-1, morphology="spiral"):
     compute = WebGPU() if use_gpu else None
-    image = wallpaper_image(seed, DEFAULT_WALLPAPER_VERSION, False, compute,
-                            uniform_palette=True, size=(width, height))
+    if region >= 0:
+        image = skybox_source(seed, region, morphology, (width, height), compute)
+    else:
+        image = wallpaper_image(seed, DEFAULT_WALLPAPER_VERSION, False, compute,
+                                uniform_palette=True, size=(width, height))
     return np.asarray(image.convert("RGBA"))
 `);
   return { renderFrame: pyodide.globals.get("render_frame"), accelerator };
 }
 
 let engine;
-self.onmessage = async ({ data: { seed, width, height, forceCPU } }) => {
+self.onmessage = async ({ data: { seed, width, height, forceCPU, region = -1, morphology = "spiral" } }) => {
   try {
     engine ??= loadEngine(forceCPU);
     const { renderFrame, accelerator } = await engine;
@@ -142,20 +146,27 @@ self.onmessage = async ({ data: { seed, width, height, forceCPU } }) => {
     const started = performance.now();
     let backend = accelerator && !forceCPU ? "webgpu" : "cpu";
     let rgba;
+    // Keep the four charts at one resolution on devices with limited WASM/GPU memory.
+    if (region >= 0) {
+      const limit = backend === "webgpu" ? 2048 : 1024;
+      width = height = Math.min(width, limit);
+    }
     if (backend === "webgpu") {
       try {
-        rgba = await renderFrame.callPromising(seed, width, height, true);
+        rgba = await renderFrame.callPromising(seed, width, height, true, region, morphology);
       } catch (error) {
         console.warn("WebGPU rendering failed:", error);
         backend = "cpu";
+        if (region >= 0) width = height = Math.min(width, 1024);
       }
     }
-    rgba ??= renderFrame(seed, width, height, false);
+    rgba ??= renderFrame(seed, width, height, false, region, morphology);
     try {
       const view = rgba.getBuffer("u8");
       try {
         const pixels = view.data.slice().buffer;
-        self.postMessage({ type: "frame", width, height, pixels, backend, elapsed: performance.now() - started }, [pixels]);
+        self.postMessage({ type: "frame", width, height: region >= 0 ? height * 2 : height,
+                           pixels, backend, elapsed: performance.now() - started }, [pixels]);
       } finally {
         view.release();
       }

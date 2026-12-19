@@ -93,6 +93,13 @@ fn raster(@builtin(global_invocation_id) id: vec3u) {
                 * exp(-1.75 * r2) * eased(-0.50, 0.38, v);
             total += (0.56 * patches[p + 7]) * body * side;
         } else {
+            var cutoff = 1.0;
+            let maxRadius = patches[p + 13];
+            if (maxRadius > 0.0) {
+                let distance = length(vec2f(dx, dy)) * patches[p + 2];
+                if (distance >= maxRadius) { continue; }
+                cutoff = 1.0 - eased(0.70 * maxRadius, maxRadius, distance);
+            }
             u /= patches[p + 6];
             v *= patches[p + 6];
             let u2 = u*u;
@@ -108,7 +115,7 @@ fn raster(@builtin(global_invocation_id) id: vec3u) {
             let psf = 0.951 * exp(-r2 / (2 * core)) / (tau * core)
                 + 0.042 * exp(-r2 / (2 * inner)) / (tau * inner)
                 + 0.007 * exp(-r2 / (2 * outer)) / (tau * outer);
-            let received = patches[p + 8] * psf;
+            let received = patches[p + 8] * psf * cutoff;
             total += received;
             let wing = oneMinusExp(0.31 * (r2 * r2));
             edges += (received * wing) * vec3f(patches[p + 9], patches[p + 10], patches[p + 11]);

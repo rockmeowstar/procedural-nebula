@@ -194,6 +194,12 @@ __device__ void splat_pixel(const double* patches, const int* offsets, const int
             double side = field_a[i] * field_b[i];
             total += ((0.56 * p[7]) * body) * side;
         } else {
+            double cutoff = 1;
+            if (p[13] > 0) {
+                double distance = sqrt(dx * dx + dy * dy) * p[2];
+                if (distance >= p[13]) continue;
+                cutoff = 1 - smooth(0.70 * p[13], p[13], distance);
+            }
             u /= p[6];
             v *= p[6];
             double u_sq = u * u, v_sq = v * v;
@@ -210,7 +216,7 @@ __device__ void splat_pixel(const double* patches, const int* offsets, const int
             double psf = 0.951 * exp(-radius_sq / (2 * core)) / (2 * pi * core);
             psf += 0.042 * exp(-radius_sq / (2 * inner)) / (2 * pi * inner);
             psf += 0.007 * exp(-radius_sq / (2 * outer)) / (2 * pi * outer);
-            double received = p[8] * psf;
+            double received = (p[8] * psf) * cutoff;
             total += received;
             double wing = -expm1(-0.31 * (radius_sq * radius_sq));
             for (int c = 0; c < 3; ++c) edges[c] += (received * wing) * p[9 + c];
