@@ -61,7 +61,7 @@ function browserFrame(seed, region, galaxy) {
             if (data.type === "frame") finish(resolve, data);
             if (data.type === "error") finish(reject, Error(data.message));
         };
-        const fail = event => finish(reject, Error(event.message || "Не удалось запустить генератор"));
+        const fail = event => finish(reject, Error(event.message || "Could not start the generator"));
         worker.addEventListener("message", receive);
         worker.addEventListener("error", fail);
         worker.postMessage({ seed, region, morphology: galaxy, width: sourceSide,
@@ -80,7 +80,7 @@ async function originalFrame(seed, region, galaxy) {
     const query = new URLSearchParams({ seed, width: sourceSide, height: sourceSide });
     const response = await fetch(`/api/skybox-source/${galaxy}/${region}?${query}`);
     if (!response.ok || response.headers.get("X-Nebula-Seed") !== seed) {
-        throw Error(`Штатный CUDA API не вернул кадр v5 (HTTP ${response.status})`);
+        throw Error(`The CUDA API did not return a v5 frame (HTTP ${response.status})`);
     }
     const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     return { bitmap, backend: "CUDA", width: bitmap.width };
@@ -129,9 +129,9 @@ async function makeZip(files) {
 
 function start() {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
-    if (!gl) throw Error("WebGL 2 с аппаратным ускорением недоступен");
+    if (!gl) throw Error("Hardware-accelerated WebGL 2 is unavailable");
     if (gl.getParameter(gl.MAX_TEXTURE_SIZE) < 2 * sourceSide) {
-        throw Error("GPU не поддерживает текстуры 4096 × 8192 для слоёв скайбокса");
+        throw Error(`GPU does not support ${sourceSide} × ${2 * sourceSide} skybox layer textures`);
     }
     const program = makeProgram(gl);
     gl.useProgram(program);
@@ -155,7 +155,7 @@ function start() {
     let textures = [];
     const ready = () => {
         status.textContent = `v5 · ${sourceDescription} · seed ${seed}`;
-        if (!canExport) status.textContent += " · GPU не поддерживает текстуры 4096²";
+        if (!canExport) status.textContent += " · GPU does not support 4096² textures";
     };
 
     function upload(frame, index, texture) {
@@ -175,7 +175,7 @@ function start() {
         const sourceSizes = new Set();
         try {
             for (let i = 0; i < regionCount; i++) {
-                status.textContent = `Генератор v5 · область ${i + 1}/${regionCount}…`;
+                status.textContent = `Generator v5 · region ${i + 1}/${regionCount}…`;
                 const frame = await originalFrame(nextSeed, i, nextGalaxy);
                 try {
                     sourceSizes.add(`${frame.backend} ${frame.width}²`);
@@ -183,7 +183,7 @@ function start() {
                     nextTextures.push(texture);
                     upload(frame.bitmap, i, texture);
                     const error = gl.getError();
-                    if (error !== gl.NO_ERROR) throw Error(`Ошибка загрузки панорамы на GPU: ${error}`);
+                    if (error !== gl.NO_ERROR) throw Error(`Could not upload the panorama to the GPU: ${error}`);
                 } finally {
                     frame.bitmap.close();
                     bindRegions(textures);
@@ -262,30 +262,30 @@ function start() {
             gl.bindFramebuffer(gl.FRAMEBUFFER, target);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
             if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-                throw Error("GPU не смог выделить буфер 4096 × 4096");
+                throw Error("GPU could not allocate a 4096 × 4096 buffer");
             }
             const bitmap = document.createElement("canvas");
             bitmap.width = bitmap.height = side;
             const ctx = bitmap.getContext("2d", { alpha: false });
-            if (!ctx) throw Error("Не удалось выделить холст для PNG");
+            if (!ctx) throw Error("Could not allocate a canvas for PNG export");
             const rgba = ctx.createImageData(side, side);
             const files = [];
             for (let i = 0; i < faces.length; i++) {
-                status.textContent = `Грань ${i + 1}/6 · ${faces[i]} · 4096 × 4096`;
+                status.textContent = `Face ${i + 1}/6 · ${faces[i]} · 4096 × 4096`;
                 await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
                 gl.bindFramebuffer(gl.FRAMEBUFFER, target);
                 draw(i, side, side);
                 gl.readPixels(0, 0, side, side, gl.RGBA, gl.UNSIGNED_BYTE, rgba.data);
                 const error = gl.getError();
-                if (error !== gl.NO_ERROR) throw Error(`Ошибка чтения GPU: ${error}`);
+                if (error !== gl.NO_ERROR) throw Error(`GPU readback failed: ${error}`);
                 gl.bindFramebuffer(gl.FRAMEBUFFER, null);
                 ctx.putImageData(rgba, 0, 0);
                 const png = await new Promise(resolve => bitmap.toBlob(resolve, "image/png"));
-                if (!png) throw Error(`Не удалось сохранить ${faces[i]}.png`);
+                if (!png) throw Error(`Could not save ${faces[i]}.png`);
                 files.push([`${faces[i]}.png`, png]);
             }
             bitmap.width = bitmap.height = 1;
-            status.textContent = "Упаковка шести PNG…";
+            status.textContent = "Packing six PNGs…";
             const zip = await makeZip(files);
             const download = document.createElement("a");
             download.href = URL.createObjectURL(zip);
@@ -319,7 +319,7 @@ function start() {
     window.addEventListener("resize", requestPreview);
     canvas.addEventListener("webglcontextlost", () => {
         randomButton.disabled = exportButton.disabled = galaxySelect.disabled = true;
-        status.textContent = "Контекст GPU потерян. Перезагрузи страницу.";
+        status.textContent = "GPU context lost. Please reload the page.";
     });
     randomButton.addEventListener("click", () => generate(randomSeed(), galaxy));
     galaxySelect.addEventListener("change", () => generate(seed ?? initialSeed, galaxySelect.value));

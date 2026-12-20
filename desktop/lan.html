@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Процедурная туманность</title>
+<title>Procedural Nebula</title>
 <style>
   html { color-scheme: dark; }
   body { margin: 0; min-height: 100dvh; background: #050711; color: #e4e8f7;
@@ -19,8 +19,8 @@
   button:disabled { opacity: .7; cursor: wait; }
 </style>
 <main id="frame"></main>
-<p id="status" role="status">Загружается туманность…</p>
-<button id="next" type="button" disabled>Новая туманность</button>
+<p id="status" role="status">Loading nebula…</p>
+<button id="next" type="button" disabled>New nebula</button>
 <script>
   const frame = document.querySelector("#frame");
   const status = document.querySelector("#status");
@@ -65,19 +65,19 @@
     rendering = true;
     next.disabled = true;
     status.hidden = false;
-    status.textContent = "Загружается туманность…";
+    status.textContent = "Loading nebula…";
     if (seed !== null) params.set("seed", seed);
 
     let pendingUrl;
     try {
       const response = await fetch("/api/nebula?" + params, { cache: "no-store" });
       if (!response.ok) {
-        throw new Error(response.status === 503 ? "Генератор занят. Попробуй ещё раз." :
-          "Не удалось получить изображение (" + response.status + ").");
+        throw new Error(response.status === 503 ? "The generator is busy. Please try again." :
+          "Could not retrieve the image (" + response.status + ").");
       }
       pendingUrl = URL.createObjectURL(await response.blob());
       const image = new Image();
-      image.alt = "Процедурная туманность";
+      image.alt = "Procedural nebula";
       image.src = pendingUrl;
       await image.decode();
 
@@ -89,7 +89,7 @@
       pendingUrl = undefined;
       status.hidden = true;
     } catch (error) {
-      status.textContent = error.message || "Не удалось загрузить туманность.";
+      status.textContent = error.message || "Could not load the nebula.";
     } finally {
       if (pendingUrl) URL.revokeObjectURL(pendingUrl);
       rendering = false;

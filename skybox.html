@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Генератор скайбоксов</title>
+<title>Skybox Generator</title>
 <style>
     * { box-sizing: border-box; }
     body { margin: 0; background: #080b13; color: #f2f4fc; font: 14px system-ui, sans-serif; }
@@ -16,19 +16,19 @@
         background: #202c43; padding: 7px 11px; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
 </style>
-<canvas id="sky" aria-label="Панорама туманности"></canvas>
+<canvas id="sky" aria-label="Nebula panorama"></canvas>
 <aside>
-    <h1>Скайбокс туманности</h1>
-    <select id="galaxy" aria-label="Тип галактики" disabled>
-        <option value="spiral">Спиральная</option>
-        <option value="lenticular">Линзовидная</option>
-        <option value="elliptical">Эллиптическая</option>
-        <option value="irregular">Неправильная</option>
+    <h1>Nebula Skybox</h1>
+    <select id="galaxy" aria-label="Galaxy type" disabled>
+        <option value="spiral">Spiral</option>
+        <option value="lenticular">Lenticular</option>
+        <option value="elliptical">Elliptical</option>
+        <option value="irregular">Irregular</option>
     </select>
-    <button id="random" disabled>Новый seed</button>
-    <button id="export" disabled>Скачать 6 PNG · 4096²</button>
-    <p>Перетаскивание — обзор, колесо — масштаб</p>
-    <p id="status" role="status">Подключение к GPU…</p>
+    <button id="random" disabled>New seed</button>
+    <button id="export" disabled>Download 6 PNGs · 4096²</button>
+    <p>Drag to look around, scroll to zoom</p>
+    <p id="status" role="status">Connecting to GPU…</p>
 </aside>
-<script type="module" src="./skybox.js"></script>
+<script type="module" src="./skybox.js?v=5.2.1"></script>
 </html>

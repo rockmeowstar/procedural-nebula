@@ -38,7 +38,7 @@ function showError(message) {
   console.error(message);
   canvas.dataset.state = "error";
   status.hidden = false;
-  status.textContent = "Не удалось сгенерировать туманность. Перезагрузите страницу.";
+  status.textContent = "Could not generate the nebula. Please reload the page.";
   worker.terminate();
 }
 
@@ -48,7 +48,7 @@ worker.addEventListener("message", ({ data }) => {
     showError(data.message);
   } else if (data.type === "rendering") {
     canvas.dataset.state = "rendering";
-    status.textContent = "Генерируется туманность…";
+    status.textContent = "Generating nebula…";
   } else if (data.type === "frame") {
     pending = false;
     const [width, height] = viewportSize();
